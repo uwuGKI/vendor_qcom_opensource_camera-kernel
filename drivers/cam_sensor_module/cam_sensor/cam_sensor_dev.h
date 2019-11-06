@@ -113,6 +113,8 @@ struct cam_sensor_ctrl_t {
 	bool bob_pwm_switch;
 	uint32_t last_flush_req;
 	uint16_t pipeline_delay;
+	/* OnePlus IMX519 lot/fuse id, returned by CAM_GET_FUSE_ID. */
+	char fuse_id[64];
 };
 
 /**

@@ -14,6 +14,115 @@
 #include "cam_packet_util.h"
 #include "cam_hdmi_bdg_core.h"
 
+/*
+ * OnePlus IMX519 lot-id read, ported from the SDM845 4.19
+ * drivers/media/platform/msm/camera_oneplus sensor driver.  The stock fajita
+ * camera userspace exposes it through the CAM_GET_FUSE_ID opcode (0x109).
+ * The sensor must be powered and out of reset when this runs; it is invoked
+ * from cam_sensor_match_id() after the chip id has been verified.
+ */
+#define LOTID_START_ADDR 0x0A20
+#define LOTID_LENGTH 8
+
+static struct cam_sensor_i2c_reg_array lotid_on_setting[2] = {
+	{
+		.reg_addr = 0x0A02,
+		.reg_data = 0x27,
+		.delay = 0x01,
+		.data_mask = 0x00
+	},
+	{
+		.reg_addr = 0x0A00,
+		.reg_data = 0x01,
+		.delay = 0x01,
+		.data_mask = 0x00
+	},
+};
+
+static struct cam_sensor_i2c_reg_array lotid_off_setting = {
+	.reg_addr = 0x0A00,
+	.reg_data = 0x00,
+	.delay = 0x01,
+	.data_mask = 0x00
+};
+
+static struct cam_sensor_i2c_reg_setting lotid_on = {
+	.reg_setting = lotid_on_setting,
+	.size = 2,
+	.addr_type = CAMERA_SENSOR_I2C_TYPE_WORD,
+	.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE,
+	.delay = 5,
+};
+
+static struct cam_sensor_i2c_reg_setting lotid_off = {
+	.reg_setting = &lotid_off_setting,
+	.size = 1,
+	.addr_type = CAMERA_SENSOR_I2C_TYPE_WORD,
+	.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE,
+	.delay = 5,
+};
+
+static int cam_sensor_get_fuseid(struct cam_sensor_ctrl_t *s_ctrl)
+{
+	int rc = 0;
+	uint16_t lotid_addr = LOTID_START_ADDR;
+	struct cam_camera_slave_info *slave_info;
+	int i = 0;
+	uint32_t check_reg_val = 0;
+	int retry_cnt = 5;
+	char str_tmp[6] = {'\0'};
+
+	slave_info = &s_ctrl->sensordata->slave_info;
+	if (!slave_info) {
+		CAM_ERR(CAM_SENSOR, "slave_info is NULL: %pK", slave_info);
+		return -EINVAL;
+	}
+
+	s_ctrl->fuse_id[0] = '\0';
+
+	rc = camera_io_dev_read(&s_ctrl->io_master_info, 0x0A01,
+		&check_reg_val, CAMERA_SENSOR_I2C_TYPE_WORD,
+		CAMERA_SENSOR_I2C_TYPE_BYTE);
+	if (rc)
+		return rc;
+
+	rc = camera_io_dev_write(&s_ctrl->io_master_info, &lotid_on);
+	if (rc)
+		return rc;
+
+	/* Verify that the lot-id page became readable. */
+	for (i = 0; i < retry_cnt; i++) {
+		rc = camera_io_dev_read(&s_ctrl->io_master_info, 0x0A01,
+			&check_reg_val, CAMERA_SENSOR_I2C_TYPE_WORD,
+			CAMERA_SENSOR_I2C_TYPE_BYTE);
+		if (rc)
+			break;
+		if (check_reg_val & 0x1)
+			break;
+	}
+
+	if (rc || i == retry_cnt) {
+		CAM_ERR(CAM_SENSOR, "lot id not available");
+		camera_io_dev_write(&s_ctrl->io_master_info, &lotid_off);
+		return rc ? rc : -EINVAL;
+	}
+
+	for (i = 0; i < LOTID_LENGTH; i++) {
+		rc = camera_io_dev_read(&s_ctrl->io_master_info,
+			lotid_addr + i, &check_reg_val,
+			CAMERA_SENSOR_I2C_TYPE_WORD,
+			CAMERA_SENSOR_I2C_TYPE_BYTE);
+		if (rc)
+			break;
+		snprintf(str_tmp, sizeof(str_tmp), "%02x",
+			(check_reg_val & 0x00FF));
+		strlcat(s_ctrl->fuse_id, str_tmp, sizeof(s_ctrl->fuse_id));
+	}
+
+	camera_io_dev_write(&s_ctrl->io_master_info, &lotid_off);
+
+	return rc;
+}
 
 static void cam_sensor_update_req_mgr(
 	struct cam_sensor_ctrl_t *s_ctrl,
@@ -808,6 +917,17 @@ int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 				chipid, slave_info->sensor_id);
 		return -ENODEV;
 	}
+
+	if (slave_info->sensor_id == 0x519 && s_ctrl->fuse_id[0] == '\0') {
+		int fuse_rc = cam_sensor_get_fuseid(s_ctrl);
+
+		if (fuse_rc)
+			CAM_WARN(CAM_SENSOR, "failed to read fuse id: %d",
+				fuse_rc);
+		else
+			CAM_INFO(CAM_SENSOR, "sensor_id: 0x%x, fuse_id: %s",
+				slave_info->sensor_id, s_ctrl->fuse_id);
+	}
 	return rc;
 }
 
@@ -1071,6 +1191,20 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		if (copy_to_user(u64_to_user_ptr(cmd->handle),
 			&sensor_cap, sizeof(struct  cam_sensor_query_cap))) {
 			CAM_ERR(CAM_SENSOR, "Failed Copy to User");
+			rc = -EFAULT;
+			goto release_mutex;
+		}
+		break;
+	}
+	case CAM_GET_FUSE_ID: {
+		if (s_ctrl->fuse_id[0] == '\0') {
+			CAM_ERR(CAM_SENSOR, "fuse_id is empty");
+			rc = -EFAULT;
+			goto release_mutex;
+		}
+		if (copy_to_user(u64_to_user_ptr(cmd->handle),
+			s_ctrl->fuse_id, sizeof(s_ctrl->fuse_id))) {
+			CAM_ERR(CAM_SENSOR, "Failed to copy fuse id to User");
 			rc = -EFAULT;
 			goto release_mutex;
 		}
