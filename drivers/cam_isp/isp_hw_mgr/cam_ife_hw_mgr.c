@@ -2103,6 +2103,20 @@ err:
 	return rc;
 }
 
+/*
+ * SDM845 has four CSIPHY inputs, so the legacy 4.19 resource namespace
+ * (TPG, PHY_0..PHY_3, RD = base + 5) is unambiguous here.  The 5.15
+ * namespace inserted PHY_4/PHY_5 ahead of RD, so a legacy input port that
+ * asks for RD (base + 5) must be translated to the 5.15 RD value.
+ */
+static uint32_t cam_ife_mgr_legacy_in_res_type(uint32_t res_type)
+{
+	if (res_type == (CAM_ISP_IFE_IN_RES_BASE + 5))
+		return CAM_ISP_IFE_IN_RES_RD;
+
+	return res_type;
+}
+
 static int cam_ife_mgr_check_fe_v0(
 	struct cam_isp_acquire_hw_info    *acquire_hw_info,
 	uint32_t                           acquire_info_size,
@@ -2154,7 +2168,8 @@ static int cam_ife_mgr_check_fe_v0(
 		}
 		CAM_DBG(CAM_ISP, "in_port%d res_type %d", i,
 			in_port->res_type);
-		if (in_port->res_type == CAM_ISP_IFE_IN_RES_RD) {
+		if (cam_ife_mgr_legacy_in_res_type(in_port->res_type) ==
+			CAM_ISP_IFE_IN_RES_RD) {
 			*is_fe_enabled = true;
 			break;
 		}
@@ -2823,7 +2838,8 @@ static int cam_ife_mgr_acquire_get_unified_structure_v0(
 		(acquire_hw_info->input_info_version >> 16) & 0xFFFF;
 	port_info->minor_ver       =
 		acquire_hw_info->input_info_version & 0xFFFF;
-	port_info->res_type        =  in->res_type;
+	port_info->res_type        =
+		cam_ife_mgr_legacy_in_res_type(in->res_type);
 	port_info->lane_type       =  in->lane_type;
 	port_info->lane_num        =  in->lane_num;
 	port_info->lane_cfg        =  in->lane_cfg;
@@ -5500,6 +5516,15 @@ static int cam_isp_packet_generic_blob_handler(void *user_data,
 			blob_data, blob_size, blob_info);
 		return -EINVAL;
 	}
+
+	/*
+	 * The fajita 4.19 camera UAPI numbers CAM_ISP_GENERIC_BLOB_TYPE_
+	 * BW_CONFIG_V2 as 6.  The 5.15 UAPI renumbered it to 9 and reused 6
+	 * for UBWC_CONFIG_V2, a feature SDM845 userspace never sends, so map
+	 * the legacy value.
+	 */
+	if (blob_type == 6)
+		blob_type = CAM_ISP_GENERIC_BLOB_TYPE_BW_CONFIG_V2;
 
 	if (blob_type >= CAM_ISP_GENERIC_BLOB_TYPE_MAX) {
 		CAM_ERR(CAM_ISP, "Invalid Blob Type %d Max %d", blob_type,

@@ -1063,9 +1063,11 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	}
 		break;
 	case CAM_QUERY_CAP: {
-		struct  cam_sensor_query_cap sensor_cap;
+		struct  cam_sensor_query_cap sensor_cap = {0};
 
 		cam_sensor_query_cap(s_ctrl, &sensor_cap);
+		/* The 4.19 query cap has a trailing ir_led_slot_id. */
+		sensor_cap.ir_led_slot_id = 0;
 		if (copy_to_user(u64_to_user_ptr(cmd->handle),
 			&sensor_cap, sizeof(struct  cam_sensor_query_cap))) {
 			CAM_ERR(CAM_SENSOR, "Failed Copy to User");

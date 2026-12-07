@@ -199,8 +199,6 @@ struct cam_req_mgr_sched_request {
 	int32_t link_hdl;
 	int32_t bubble_enable;
 	int32_t sync_mode;
-	int32_t additional_timeout;
-	int32_t reserved;
 	int64_t req_id;
 };
 
@@ -465,8 +463,6 @@ struct cam_req_mgr_frame_msg {
 	uint64_t timestamp;
 	int32_t  link_hdl;
 	uint32_t sof_status;
-	uint32_t frame_id_meta;
-	uint32_t reserved;
 };
 
 /**
@@ -499,7 +495,6 @@ struct cam_req_mgr_message {
 	union {
 		struct cam_req_mgr_error_msg err_msg;
 		struct cam_req_mgr_frame_msg frame_msg;
-		struct cam_req_mgr_custom_msg custom_msg;
 	} u;
 };
 #endif /* __UAPI_LINUX_CAM_REQ_MGR_H */
