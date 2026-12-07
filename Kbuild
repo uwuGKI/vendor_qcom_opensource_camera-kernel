@@ -18,6 +18,10 @@ ifeq ($(CONFIG_ARCH_KONA), y)
 include $(CAMERA_KERNEL_ROOT)/config/kona.mk
 endif
 
+ifeq ($(CONFIG_ARCH_SDM845), y)
+include $(CAMERA_KERNEL_ROOT)/config/sdm845.mk
+endif
+
 ifeq ($(CONFIG_ARCH_BENGAL), y)
 include $(CAMERA_KERNEL_ROOT)/config/holi.mk
 endif
@@ -209,10 +213,13 @@ camera-$(CONFIG_SPECTRA_SENSOR) += \
 	drivers/cam_sensor_module/cam_hdmi_bdg/cam_hdmi_bdg_dev.o \
 	drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.o
 
-#camera-$(CONFIG_LEDS_QPNP_FLASH_V2) += \
-#	drivers/cam_sensor_module/cam_flash/cam_flash_dev.o \
-#	drivers/cam_sensor_module/cam_flash/cam_flash_core.o \
-#	drivers/cam_sensor_module/cam_flash/cam_flash_soc.o
+# The camera flash subdriver binds the "qcom,camera-flash" node and drives the
+# PMIC flash LED through the LED trigger API.  It is enabled for SDM845, whose
+# PMI8998 flash/torch LEDs are provided by leds-qpnp-flash-v2.
+camera-$(CONFIG_LEDS_QPNP_FLASH_V2) += \
+	drivers/cam_sensor_module/cam_flash/cam_flash_dev.o \
+	drivers/cam_sensor_module/cam_flash/cam_flash_core.o \
+	drivers/cam_sensor_module/cam_flash/cam_flash_soc.o
 
 #camera-$(CONFIG_LEDS_QTI_FLASH) += \
 #	drivers/cam_sensor_module/cam_flash/cam_flash_dev.o \
