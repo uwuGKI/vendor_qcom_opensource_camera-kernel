@@ -177,6 +177,64 @@ static int cam_cpas_update_camnoc_node(struct cam_cpas *cpas_core,
 	return 0;
 }
 
+/*
+ * cam_cpas_icc_node_id() - Resolve a DT interconnect specifier to the
+ *                          interconnect node ID consumed by icc_get().
+ *
+ * The SDM845 RPMh interconnect providers expose a per-provider local node
+ * index through their DT cells (see the upstream
+ * dt-bindings/interconnect/qcom,sdm845.h binding), while Qualcomm's
+ * icc_get() looks the ID up in a single SoC wide node space (see
+ * drivers/interconnect/qcom/sdm845.h).  The camera bus clients hand the
+ * value parsed from DT straight to icc_get(), so the local index has to be
+ * translated for SDM845.  Providers that already expose the SoC wide node
+ * IDs in DT (one cell) are passed through unchanged.
+ */
+static int cam_cpas_icc_node_id(struct device_node *node,
+	const struct of_phandle_args *args, uint32_t *node_id)
+{
+	static const struct {
+		const char *compatible;
+		u16 local;
+		u16 global;
+	} sdm845_map[] = {
+		{ "qcom,sdm845-gladiator-noc", 0, 27 },	/* MASTER_APPSS_PROC */
+		{ "qcom,sdm845-config-noc", 8, 67 },	/* SLAVE_CAMERA_CFG */
+		{ "qcom,sdm845-mmss-noc", 1, 39 },	/* MASTER_CAMNOC_HF0 */
+		{ "qcom,sdm845-mmss-noc", 2, 40 },	/* MASTER_CAMNOC_HF1 */
+		{ "qcom,sdm845-mmss-noc", 3, 41 },	/* MASTER_CAMNOC_SF */
+		{ "qcom,sdm845-mmss-noc", 13, 19 },	/* HF0_UNCOMP */
+		{ "qcom,sdm845-mmss-noc", 14, 20 },	/* HF1_UNCOMP */
+		{ "qcom,sdm845-mmss-noc", 15, 21 },	/* SF_UNCOMP */
+		{ "qcom,sdm845-mmss-noc", 16, 62 },	/* SLAVE_CAMNOC_UNCOMP */
+		{ "qcom,sdm845-mem-noc", 14, 111 },	/* SLAVE_EBI1 */
+	};
+	int i;
+
+	if (args->args_count < 1 || args->args_count > 2) {
+		CAM_ERR(CAM_CPAS, "Invalid interconnect args count: %d",
+			args->args_count);
+		return -EINVAL;
+	}
+
+	*node_id = args->args[0];
+
+	/* A single cell is already an SoC wide node ID. */
+	if ((args->args_count == 1) || !node)
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(sdm845_map); i++) {
+		if (sdm845_map[i].local != args->args[0])
+			continue;
+		if (of_device_is_compatible(node, sdm845_map[i].compatible)) {
+			*node_id = sdm845_map[i].global;
+			break;
+		}
+	}
+
+	return 0;
+}
+
 static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 	struct device_node *of_node, struct cam_cpas_private_soc *soc_private)
 {
@@ -187,6 +245,7 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 	struct device_node *mnoc_node;
 	int mnoc_idx = 0, camnoc_idx = 0;
 	uint32_t path_idx;
+	uint32_t src_id = 0, dst_id = 0;
 	bool camnoc_max_needed = false;
 	struct cam_cpas_tree_node *curr_node_ptr = NULL;
 	struct cam_cpas_client *curr_client = NULL;
@@ -298,16 +357,14 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 						return -EINVAL;
 					}
 
+					rc = cam_cpas_icc_node_id(src_args.np,
+						&src_args, &src_id);
 					of_node_put(src_args.np);
-					if (src_args.args_count != 1) {
-						CAM_ERR(CAM_CPAS,
-							"Invalid number of axi src args: %d",
-							src_args.args_count);
-						return -EINVAL;
-					}
+					if (rc)
+						return rc;
 
 					cpas_core->axi_port[mnoc_idx].bus_client
-					.common_data.src_id = src_args.args[0];
+					.common_data.src_id = src_id;
 
 					rc = of_parse_phandle_with_args(
 						mnoc_node, "interconnects",
@@ -320,16 +377,14 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 						return -EINVAL;
 					}
 
+					rc = cam_cpas_icc_node_id(dst_args.np,
+						&dst_args, &dst_id);
 					of_node_put(dst_args.np);
-					if (dst_args.args_count != 1) {
-						CAM_ERR(CAM_CPAS,
-							"Invalid number of axi dst args: %d",
-							dst_args.args_count);
-						return -EINVAL;
-					}
+					if (rc)
+						return rc;
 
 					cpas_core->axi_port[mnoc_idx].bus_client
-					.common_data.dst_id = dst_args.args[0];
+					.common_data.dst_id = dst_id;
 					cpas_core->axi_port[mnoc_idx].bus_client
 						.common_data.num_usecases = 2;
 				} else {
@@ -563,6 +618,7 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 {
 	struct device_node *of_node;
 	struct of_phandle_args src_args = {0}, dst_args = {0};
+	uint32_t src_id = 0, dst_id = 0;
 	int count = 0, i = 0, rc = 0, num_bw_values = 0, num_levels = 0;
 	struct cam_cpas *cpas_core = (struct cam_cpas *) cpas_hw->core_info;
 
@@ -633,15 +689,13 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 			return rc;
 		}
 
+		rc = cam_cpas_icc_node_id(src_args.np,
+			&src_args, &src_id);
 		of_node_put(src_args.np);
-		if (src_args.args_count != 1) {
-			CAM_ERR(CAM_CPAS,
-				"Invalid number of ahb src args: %d",
-				src_args.args_count);
-			return -EINVAL;
-		}
+		if (rc)
+			return rc;
 
-		cpas_core->ahb_bus_client.common_data.src_id = src_args.args[0];
+		cpas_core->ahb_bus_client.common_data.src_id = src_id;
 
 		rc = of_parse_phandle_with_args(of_node, "interconnects",
 			"#interconnect-cells", 1, &dst_args);
@@ -652,15 +706,13 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 			return rc;
 		}
 
+		rc = cam_cpas_icc_node_id(dst_args.np,
+			&dst_args, &dst_id);
 		of_node_put(dst_args.np);
-		if (dst_args.args_count != 1) {
-			CAM_ERR(CAM_CPAS,
-				"Invalid number of ahb dst args: %d",
-				dst_args.args_count);
-			return -EINVAL;
-		}
+		if (rc)
+			return rc;
 
-		cpas_core->ahb_bus_client.common_data.dst_id = dst_args.args[0];
+		cpas_core->ahb_bus_client.common_data.dst_id = dst_id;
 
 		rc = of_property_read_u32(of_node, "cam-ahb-num-cases",
 			&cpas_core->ahb_bus_client.common_data.num_usecases);
