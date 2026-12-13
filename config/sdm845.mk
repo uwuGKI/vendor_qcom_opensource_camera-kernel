@@ -25,6 +25,8 @@ CONFIG_SPECTRA_CAMERA_IFE := y
 # cam_soc_util.c always references the Cx iPeak helpers; the module is built
 # by the kernel config and its DT property is optional on this board.
 CONFIG_QCOM_CX_IPEAK := y
+# Link the native ICC backend into camera when providers are external modules.
+CONFIG_INTERCONNECT_QCOM := y
 
 # Flags to pass into C preprocessor
 ccflags-y += -DCONFIG_SPECTRA_FD=1
