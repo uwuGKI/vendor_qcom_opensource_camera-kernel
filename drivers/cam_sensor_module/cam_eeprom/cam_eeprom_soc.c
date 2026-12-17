@@ -4,6 +4,7 @@
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/vmalloc.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <cam_sensor_cmn_header.h>
@@ -404,5 +405,8 @@ int cam_eeprom_parse_dt(struct cam_eeprom_ctrl_t *e_ctrl)
 			soc_info->rgltr_name[i]);
 	}
 
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	cam_eeprom_parse_dt_oem(e_ctrl, of_node);
+#endif
 	return rc;
 }

@@ -600,6 +600,31 @@ EXPORT_SYMBOL(cam_mem_mgr_cpu_access_op);
 static void cam_mem_mgr_put_dma_heaps(void)
 {
 	CAM_DBG(CAM_MEM, "Releasing DMA Buf heaps usage");
+	if (tbl.camera_heap && tbl.camera_heap != tbl.system_heap)
+		dma_heap_put(tbl.camera_heap);
+	tbl.camera_heap = NULL;
+
+	if (tbl.camera_uncached_heap &&
+	    tbl.camera_uncached_heap != tbl.system_uncached_heap)
+		dma_heap_put(tbl.camera_uncached_heap);
+	tbl.camera_uncached_heap = NULL;
+
+	if (tbl.secure_display_heap) {
+		dma_heap_put(tbl.secure_display_heap);
+		tbl.secure_display_heap = NULL;
+	}
+	if (tbl.ubwc_p_heap) {
+		dma_heap_put(tbl.ubwc_p_heap);
+		tbl.ubwc_p_heap = NULL;
+	}
+	if (tbl.system_uncached_heap) {
+		dma_heap_put(tbl.system_uncached_heap);
+		tbl.system_uncached_heap = NULL;
+	}
+	if (tbl.system_heap) {
+		dma_heap_put(tbl.system_heap);
+		tbl.system_heap = NULL;
+	}
 }
 
 static int cam_mem_mgr_get_dma_heaps(void)
@@ -615,7 +640,7 @@ static int cam_mem_mgr_get_dma_heaps(void)
 
 	tbl.system_heap = dma_heap_find("qcom,system");
 	if (IS_ERR_OR_NULL(tbl.system_heap)) {
-		rc = PTR_ERR(tbl.system_heap);
+		rc = tbl.system_heap ? PTR_ERR(tbl.system_heap) : -ENODEV;
 		CAM_ERR(CAM_MEM, "qcom system heap not found, rc=%d", rc);
 		tbl.system_heap = NULL;
 		goto put_heaps;
@@ -627,11 +652,14 @@ static int cam_mem_mgr_get_dma_heaps(void)
 			/* optional, we anyway do not use uncached */
 			CAM_DBG(CAM_MEM,
 				"qcom system-uncached heap not found, err=%d",
-				PTR_ERR(tbl.system_uncached_heap));
+				tbl.system_uncached_heap ?
+					PTR_ERR(tbl.system_uncached_heap) :
+					-ENODEV);
 			tbl.system_uncached_heap = NULL;
 		} else {
 			/* fatal, must need uncached heaps */
-			rc = PTR_ERR(tbl.system_uncached_heap);
+			rc = tbl.system_uncached_heap ?
+				PTR_ERR(tbl.system_uncached_heap) : -ENODEV;
 			CAM_ERR(CAM_MEM,
 				"qcom system-uncached heap not found, rc=%d",
 				rc);
@@ -642,13 +670,15 @@ static int cam_mem_mgr_get_dma_heaps(void)
 
 	tbl.ubwc_p_heap = dma_heap_find("qcom,ubwcp");
 	if (IS_ERR_OR_NULL(tbl.ubwc_p_heap)) {
-		CAM_DBG(CAM_MEM, "qcom ubwcp heap not found, err=%d", PTR_ERR(tbl.ubwc_p_heap));
+		CAM_DBG(CAM_MEM, "qcom ubwcp heap not found, err=%d",
+			tbl.ubwc_p_heap ? PTR_ERR(tbl.ubwc_p_heap) : -ENODEV);
 		tbl.ubwc_p_heap = NULL;
 	}
 
 	tbl.secure_display_heap = dma_heap_find("qcom,display");
 	if (IS_ERR_OR_NULL(tbl.secure_display_heap)) {
-		rc = PTR_ERR(tbl.secure_display_heap);
+		rc = tbl.secure_display_heap ?
+			PTR_ERR(tbl.secure_display_heap) : -ENODEV;
 		CAM_ERR(CAM_MEM, "qcom,display heap not found, rc=%d",
 			rc);
 		tbl.secure_display_heap = NULL;
@@ -657,25 +687,20 @@ static int cam_mem_mgr_get_dma_heaps(void)
 
 	tbl.camera_heap = dma_heap_find("qcom,camera");
 	if (IS_ERR_OR_NULL(tbl.camera_heap)) {
-		/* optional heap, not a fatal error */
-		CAM_DBG(CAM_MEM, "qcom camera heap not found, err=%d",
-			PTR_ERR(tbl.camera_heap));
-		tbl.camera_heap = NULL;
+		/* Alias to validated qcom,system heap when dedicated qcom,camera CMA is absent */
+		tbl.camera_heap = tbl.system_heap;
 	}
 
 	tbl.camera_uncached_heap = dma_heap_find("qcom,camera-uncached");
 	if (IS_ERR_OR_NULL(tbl.camera_uncached_heap)) {
-		/* optional heap, not a fatal error */
-		CAM_DBG(CAM_MEM, "qcom camera heap not found, err=%d",
-			PTR_ERR(tbl.camera_uncached_heap));
-		tbl.camera_uncached_heap = NULL;
+		tbl.camera_uncached_heap = tbl.system_uncached_heap;
 	}
 
 	CAM_INFO(CAM_MEM,
-		"Heaps : system=%pK, system_uncached=%pK, camera=%pK, camera-uncached=%pK, secure_display=%pK, ubwc_p_heap=%pK",
-		tbl.system_heap, tbl.system_uncached_heap,
-		tbl.camera_heap, tbl.camera_uncached_heap,
-		tbl.secure_display_heap, tbl.ubwc_p_heap);
+		"Heaps ready: system=%d, system_uncached=%d, camera=%d, camera_uncached=%d, secure_display=%d, ubwc_p=%d",
+		!!tbl.system_heap, !!tbl.system_uncached_heap,
+		!!tbl.camera_heap, !!tbl.camera_uncached_heap,
+		!!tbl.secure_display_heap, !!tbl.ubwc_p_heap);
 
 	return 0;
 put_heaps:
@@ -1535,6 +1560,9 @@ void cam_mem_mgr_deinit(void)
 
 	atomic_set(&cam_mem_mgr_state, CAM_MEM_MGR_UNINITIALIZED);
 	cam_mem_mgr_cleanup_table();
+#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
+	cam_mem_mgr_put_dma_heaps();
+#endif
 	mutex_lock(&tbl.m_lock);
 	bitmap_zero(tbl.bitmap, tbl.bits);
 	kfree(tbl.bitmap);

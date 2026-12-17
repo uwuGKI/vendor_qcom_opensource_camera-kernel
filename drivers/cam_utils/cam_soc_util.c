@@ -4,6 +4,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <linux/pinctrl/consumer.h>
 #include <linux/of.h>
 #include <linux/clk.h>
 #include <linux/slab.h>
@@ -92,7 +93,7 @@ static DEFINE_MUTEX(aggregate_lock);
 static LIST_HEAD(aggregate_clk_list);
 
 #if IS_REACHABLE(CONFIG_MSM_MMRM)
-bool cam_is_mmrm_supported_on_current_chip(void)
+static bool cam_is_mmrm_supported_on_current_chip(void)
 {
 	bool is_supported;
 
@@ -104,7 +105,7 @@ bool cam_is_mmrm_supported_on_current_chip(void)
 	return is_supported;
 }
 
-int cam_mmrm_notifier_callback(
+static int cam_mmrm_notifier_callback(
 	struct mmrm_client_notifier_data *notifier_data)
 {
 	if (!notifier_data) {
@@ -126,7 +127,7 @@ int cam_mmrm_notifier_callback(
 	return 0;
 }
 
-int cam_soc_util_register_mmrm_client(
+static int cam_soc_util_register_mmrm_client(
 	uint32_t clk_id, struct clk *clk, bool is_nrt_dev,
 	struct cam_hw_soc_info *soc_info, const char *clk_name,
 	void **mmrm_handle)
@@ -174,7 +175,7 @@ int cam_soc_util_register_mmrm_client(
 	return 0;
 }
 
-int cam_soc_util_unregister_mmrm_client(
+static int cam_soc_util_unregister_mmrm_client(
 	void *mmrm_handle)
 {
 	int rc = 0;
@@ -2089,7 +2090,7 @@ static int cam_soc_util_get_dt_gpio_req_tbl(struct device_node *of_node,
 	if (!val_array)
 		return -ENOMEM;
 
-	gconf->cam_gpio_req_tbl = kcalloc(count, sizeof(struct gpio),
+	gconf->cam_gpio_req_tbl = kcalloc(count, sizeof(struct cam_gpio_entry),
 		GFP_KERNEL);
 	if (!gconf->cam_gpio_req_tbl) {
 		rc = -ENOMEM;
@@ -2173,7 +2174,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		return -EINVAL;
 	}
 
-	gpio_array_size = of_gpio_count(of_node);
+	gpio_array_size = of_count_phandle_with_args(of_node, "gpios", "#gpio-cells");
 
 	if (gpio_array_size <= 0)
 		return 0;
@@ -2185,7 +2186,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		goto free_gpio_conf;
 
 	for (i = 0; i < gpio_array_size; i++) {
-		gpio_array[i] = of_get_gpio(of_node, i);
+		gpio_array[i] = of_get_named_gpio(of_node, "gpios", i);
 		CAM_DBG(CAM_UTIL, "gpio_array[%d] = %d", i, gpio_array[i]);
 	}
 
@@ -2201,7 +2202,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 	}
 
 	gconf->cam_gpio_common_tbl = kcalloc(gpio_array_size,
-				sizeof(struct gpio), GFP_KERNEL);
+				sizeof(struct cam_gpio_entry), GFP_KERNEL);
 	if (!gconf->cam_gpio_common_tbl) {
 		rc = -ENOMEM;
 		goto free_gpio_array;
@@ -2232,7 +2233,7 @@ static int cam_soc_util_request_gpio_table(
 	uint8_t size = 0;
 	struct cam_soc_gpio_data *gpio_conf =
 			soc_info->gpio_data;
-	struct gpio *gpio_tbl = NULL;
+	struct cam_gpio_entry *gpio_tbl = NULL;
 
 
 	if (!gpio_conf) {
@@ -2270,7 +2271,8 @@ static int cam_soc_util_request_gpio_table(
 			}
 		}
 	} else {
-		gpio_free_array(gpio_tbl, size);
+		for (i = 0; i < size; i++)
+			gpio_free(gpio_tbl[i].gpio);
 	}
 
 	return rc;
@@ -2427,6 +2429,21 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 			platform_get_resource_byname(soc_info->pdev,
 			IORESOURCE_IRQ, soc_info->irq_name);
 		if (!soc_info->irq_line) {
+			int dyn_irq = platform_get_irq_byname_optional(
+				soc_info->pdev, soc_info->irq_name);
+			if (dyn_irq > 0) {
+				struct resource * dyn_res = devm_kzalloc(
+					&soc_info->pdev->dev, sizeof(*dyn_res), GFP_KERNEL);
+				if (dyn_res) {
+					dyn_res->start = dyn_irq;
+					dyn_res->end = dyn_irq;
+					dyn_res->flags = IORESOURCE_IRQ;
+					dyn_res->name = soc_info->irq_name;
+					soc_info->irq_line = dyn_res;
+				}
+			}
+		}
+		if (!soc_info->irq_line) {
 			CAM_ERR(CAM_UTIL, "no irq resource");
 #ifndef CONFIG_CAM_PRESIL
 			rc = -ENODEV;
@@ -2471,6 +2488,20 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 
 	if (of_find_property(of_node, "qcom,cam-cx-ipeak", NULL))
 		rc = cam_cx_ipeak_register_cx_ipeak(soc_info);
+
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	if (of_property_read_bool(of_node,
+		"lock-cci-during-up"))
+		soc_info->lock_cci_during_up = true;
+	else
+		soc_info->lock_cci_during_up = false;
+
+	if (of_property_read_bool(of_node,
+		"lock-cci-during-down"))
+		soc_info->lock_cci_during_down = true;
+	else
+		soc_info->lock_cci_during_down = false;
+#endif
 
 	return rc;
 }
@@ -2822,7 +2853,7 @@ static bool cam_soc_util_is_presil_address_space(unsigned long mem_block_start)
 }
 
 #ifndef CONFIG_CAM_PRESIL
-void __iomem * cam_soc_util_get_mem_base(
+static void __iomem * cam_soc_util_get_mem_base(
 	unsigned long mem_block_start,
 	unsigned long mem_block_size,
 	const char *mem_block_name,
@@ -2850,7 +2881,7 @@ void __iomem * cam_soc_util_get_mem_base(
 	return mem_base;
 }
 
-int cam_soc_util_request_irq(struct device *dev,
+static int cam_soc_util_request_irq(struct device *dev,
 	unsigned int irq_line_start,
 	irq_handler_t handler,
 	unsigned long irqflags,

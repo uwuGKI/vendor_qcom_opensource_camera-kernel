@@ -3870,7 +3870,7 @@ static int cam_icp_mgr_abort_handle_wq(
 	packet_size =
 		sizeof(struct hfi_cmd_ipebps_async) +
 		sizeof(struct hfi_cmd_abort) -
-		sizeof(((struct hfi_cmd_ipebps_async *)0)->payload.direct);
+		sizeof(u32);
 	abort_cmd = kzalloc(packet_size, GFP_KERNEL);
 	CAM_DBG(CAM_ICP, "abort pkt size = %d", (int) packet_size);
 	if (!abort_cmd) {
@@ -3926,7 +3926,7 @@ static int cam_icp_mgr_abort_handle(
 	packet_size =
 		sizeof(struct hfi_cmd_ipebps_async) +
 		sizeof(struct hfi_cmd_abort) -
-		sizeof(((struct hfi_cmd_ipebps_async *)0)->payload.direct);
+		sizeof(u32);
 	abort_cmd = kzalloc(packet_size, GFP_KERNEL);
 	CAM_DBG(CAM_ICP, "abort pkt size = %d", (int) packet_size);
 	if (!abort_cmd) {
@@ -3981,7 +3981,7 @@ static int cam_icp_mgr_destroy_handle(
 	packet_size =
 		sizeof(struct hfi_cmd_ipebps_async) +
 		sizeof(struct hfi_cmd_abort_destroy) -
-		sizeof(((struct hfi_cmd_ipebps_async *)0)->payload.direct);
+		sizeof(u32);
 	destroy_cmd = kzalloc(packet_size, GFP_KERNEL);
 	if (!destroy_cmd) {
 		rc = -ENOMEM;
@@ -5194,7 +5194,7 @@ static int cam_icp_process_stream_settings(
 		(sizeof(struct hfi_cmd_ipe_bps_map) +
 		((cmd_mem_regions->num_regions - 1) *
 		sizeof(struct mem_map_region_data))) -
-		sizeof(((struct hfi_cmd_ipebps_async *)0)->payload.direct);
+		sizeof(u32);
 
 	async_direct = kzalloc(packet_size, GFP_KERNEL);
 	if (!async_direct) {
@@ -6663,16 +6663,6 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 			ctx_data->icp_dev_acquire_info->out_res[0].fps);
 	}
 
-	if (ctx_data->icp_dev_acquire_info->num_out_res > 1) {
-		CAM_TRACE(CAM_ICP,
-			"[%s]: Acquired, out_res[1] : format=%d, widht=%d, height=%d, fps=%d",
-			ctx_data->ctx_id_string,
-			ctx_data->icp_dev_acquire_info->out_res[1].format,
-			ctx_data->icp_dev_acquire_info->out_res[1].width,
-			ctx_data->icp_dev_acquire_info->out_res[1].height,
-			ctx_data->icp_dev_acquire_info->out_res[1].fps);
-	}
-
 	return 0;
 
 copy_to_user_failed:
@@ -6902,11 +6892,45 @@ static void cam_req_mgr_process_workq_icp_timer_queue(struct work_struct *w)
 	cam_req_mgr_process_workq(w);
 }
 
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+static int cam_icp_mgr_create_wq(bool is_set_UX)
+#else
 static int cam_icp_mgr_create_wq(void)
+#endif
 {
 	int rc;
 	int i;
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	int flags = 0;
 
+	if (is_set_UX) {
+		flags = (CAM_WORKQ_FLAG_HIGH_PRIORITY | CAM_WORKQ_FLAG_UX);
+		CAM_INFO(CAM_ICP, "icp workq create flag: CAM_WORKQ_FLAG_HIGH_PRIORITY | CAM_WORKQ_FLAG_UX");
+	}
+	rc = cam_req_mgr_workq_create("icp_command_queue", ICP_WORKQ_NUM_TASK,
+		&icp_hw_mgr.cmd_work, CRM_WORKQ_USAGE_NON_IRQ, flags,
+		cam_req_mgr_process_workq_icp_command_queue);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "unable to create a command worker");
+		goto cmd_work_failed;
+	}
+
+	rc = cam_req_mgr_workq_create("icp_message_queue", ICP_WORKQ_NUM_TASK,
+		&icp_hw_mgr.msg_work, CRM_WORKQ_USAGE_IRQ, flags,
+		cam_req_mgr_process_workq_icp_message_queue);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "unable to create a message worker");
+		goto msg_work_failed;
+	}
+
+	rc = cam_req_mgr_workq_create("icp_timer_queue", ICP_WORKQ_NUM_TASK,
+		&icp_hw_mgr.timer_work, CRM_WORKQ_USAGE_IRQ, flags,
+		cam_req_mgr_process_workq_icp_timer_queue);
+	if (rc) {
+		CAM_ERR(CAM_ICP, "unable to create a timer worker");
+		goto timer_work_failed;
+	}
+#else
 	rc = cam_req_mgr_workq_create("icp_command_queue", ICP_WORKQ_NUM_TASK,
 		&icp_hw_mgr.cmd_work, CRM_WORKQ_USAGE_NON_IRQ, 0,
 		cam_req_mgr_process_workq_icp_command_queue);
@@ -6930,6 +6954,7 @@ static int cam_icp_mgr_create_wq(void)
 		CAM_ERR(CAM_ICP, "unable to create a timer worker");
 		goto timer_work_failed;
 	}
+#endif
 
 	icp_hw_mgr.cmd_work_data =
 		kzalloc(sizeof(struct hfi_cmd_work_data) * ICP_WORKQ_NUM_TASK,
@@ -6987,7 +7012,7 @@ cmd_work_failed:
 	return rc;
 }
 
-void cam_icp_mgr_destroy_wq(void)
+static void cam_icp_mgr_destroy_wq(void)
 {
 	cam_req_mgr_workq_destroy(&icp_hw_mgr.timer_work);
 	cam_req_mgr_workq_destroy(&icp_hw_mgr.msg_work);
@@ -7064,6 +7089,9 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 	struct cam_cpas_query_cap query;
 	uint32_t cam_caps, camera_hw_version;
 	uint32_t size = 0;
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	bool is_icp_workq_setUX = false;
+#endif
 
 	hw_mgr_intf = (struct cam_hw_mgr_intf *)hw_mgr_hdl;
 	if (!of_node || !hw_mgr_intf) {
@@ -7159,7 +7187,15 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 		goto secure_hdl_failed;
 	}
 
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	if (of_property_read_bool(of_node, "icp-workq-setUX"))
+	{
+		is_icp_workq_setUX = true;
+	}
+	rc = cam_icp_mgr_create_wq(is_icp_workq_setUX);
+#else
 	rc = cam_icp_mgr_create_wq();
+#endif
 	if (rc) {
 		CAM_ERR(CAM_ICP, "cam_icp_mgr_create_wq fail: rc=%d", rc);
 		goto icp_wq_create_failed;

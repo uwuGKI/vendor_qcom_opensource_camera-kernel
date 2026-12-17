@@ -118,26 +118,26 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 	bus_client->client_data = bus_client_data;
 	bus_client->common_data = common_data;
 	if (bus_client->common_data->is_drv_port) {
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH] = of_icc_get(&pdev->dev, common_data->name);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH])) {
 			CAM_ERR(CAM_UTIL,
 				"Failed to register DRV bus client Bus Client=[%s] : src=%d, dst=%d bus_path:%d",
-				bus_client->common_data->src_id, bus_client->common_data->dst_id,
+				common_data->name, common_data->src_id, bus_client->common_data->dst_id,
 				CAM_SOC_BUS_PATH_DATA_DRV_HIGH);
-			rc = -EINVAL;
-			goto error;
+			rc = PTR_ERR(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH]) ?: -ENODEV;
+			bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH] = NULL;
+			goto fail_unregister_client;
 		}
 
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW] = of_icc_get(&pdev->dev, common_data->name);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW])) {
 			CAM_ERR(CAM_UTIL,
 				"Failed to register DRV bus client Bus Client=[%s] : src=%d, dst=%d bus_path:%d",
-				bus_client->common_data->src_id, bus_client->common_data->dst_id,
+				common_data->name, common_data->src_id, bus_client->common_data->dst_id,
 				CAM_SOC_BUS_PATH_DATA_DRV_LOW);
-			rc = -EINVAL;
-			goto error;
+			rc = PTR_ERR(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW]) ?: -ENODEV;
+			bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW] = NULL;
+			goto fail_unregister_client;
 		}
 
 		/* Set appropriate tags for HIGH and LOW vote paths */
@@ -160,12 +160,12 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 			goto fail_unregister_client;
 		}
 	} else {
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS] = of_icc_get(&pdev->dev, common_data->name);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS])) {
 			CAM_ERR(CAM_UTIL, "failed to register HLOS bus client");
-			rc = -EINVAL;
-			goto error;
+			rc = PTR_ERR(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS]) ?: -ENODEV;
+			bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS] = NULL;
+			goto fail_unregister_client;
 		}
 
 		rc = icc_set_bw(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS], 0, 0);
@@ -191,7 +191,6 @@ fail_unregister_client:
 		icc_put(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS]);
 	}
 
-error:
 	kfree(bus_client_data);
 	bus_client->client_data = NULL;
 	kfree(bus_client);

@@ -22,6 +22,10 @@ struct completion *cam_eeprom_get_i3c_completion(uint32_t index)
 	return &g_i3c_eeprom_data[index].probe_complete;
 }
 
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+#include "oplus_cam_eeprom_dev.h"
+#endif
+
 static int cam_eeprom_subdev_close_internal(struct v4l2_subdev *sd,
 	struct v4l2_subdev_fh *fh)
 {
@@ -99,6 +103,9 @@ int32_t cam_eeprom_update_i2c_info(struct cam_eeprom_ctrl_t *e_ctrl,
 		cci_client->retries = 3;
 		cci_client->id_map = 0;
 		cci_client->i2c_freq_mode = i2c_info->i2c_freq_mode;
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+        cam_eeprom_update_i2c_info_oem(e_ctrl, i2c_info, chip_version_old);
+#endif
 	} else if (e_ctrl->io_master_info.master_type == I2C_MASTER) {
 		e_ctrl->io_master_info.client->addr = i2c_info->slave_addr;
 		CAM_DBG(CAM_EEPROM, "Slave addr: 0x%x", i2c_info->slave_addr);
@@ -173,7 +180,7 @@ static int cam_eeprom_init_subdev(struct cam_eeprom_ctrl_t *e_ctrl)
 
 	e_ctrl->v4l2_dev_str.internal_ops = &cam_eeprom_internal_ops;
 	e_ctrl->v4l2_dev_str.ops = &cam_eeprom_subdev_ops;
-	strlcpy(e_ctrl->device_name, CAM_EEPROM_NAME,
+	strscpy(e_ctrl->device_name, CAM_EEPROM_NAME,
 		sizeof(e_ctrl->device_name));
 	e_ctrl->v4l2_dev_str.name = e_ctrl->device_name;
 	e_ctrl->v4l2_dev_str.sd_flags =
@@ -324,14 +331,13 @@ const static struct component_ops cam_eeprom_i2c_component_ops = {
 	.unbind = cam_eeprom_i2c_component_unbind,
 };
 
-static int cam_eeprom_i2c_driver_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+static int cam_eeprom_i2c_driver_probe(struct i2c_client *client)
 {
 	int rc = 0;
 
-	if (client == NULL || id == NULL) {
-		CAM_ERR(CAM_EEPROM, "Invalid Args client: %pK id: %pK",
-			client, id);
+	if (!client) {
+		CAM_ERR(CAM_EEPROM, "Invalid I2C client: %pK",
+			client);
 		return -EINVAL;
 	}
 
@@ -349,11 +355,11 @@ static int cam_eeprom_i2c_driver_probe(struct i2c_client *client,
 	return rc;
 }
 
-static int cam_eeprom_i2c_driver_remove(struct i2c_client *client)
+static void cam_eeprom_i2c_driver_remove(struct i2c_client *client)
 {
 	component_del(&client->dev, &cam_eeprom_i2c_component_ops);
 
-	return 0;
+	return;
 }
 
 static int cam_eeprom_spi_setup(struct spi_device *spi)
@@ -451,7 +457,7 @@ static int cam_eeprom_spi_driver_probe(struct spi_device *spi)
 	return cam_eeprom_spi_setup(spi);
 }
 
-static int cam_eeprom_spi_driver_remove(struct spi_device *sdev)
+static void cam_eeprom_spi_driver_remove(struct spi_device *sdev)
 {
 	int                             i;
 	struct v4l2_subdev             *sd = spi_get_drvdata(sdev);
@@ -461,13 +467,13 @@ static int cam_eeprom_spi_driver_remove(struct spi_device *sdev)
 
 	if (!sd) {
 		CAM_ERR(CAM_EEPROM, "Subdevice is NULL");
-		return -EINVAL;
+		return;
 	}
 
 	e_ctrl = (struct cam_eeprom_ctrl_t *)v4l2_get_subdevdata(sd);
 	if (!e_ctrl) {
 		CAM_ERR(CAM_EEPROM, "eeprom device is NULL");
-		return -EINVAL;
+		return;
 	}
 
 	soc_info = &e_ctrl->soc_info;
@@ -492,7 +498,7 @@ static int cam_eeprom_spi_driver_remove(struct spi_device *sdev)
 	v4l2_set_subdevdata(&e_ctrl->v4l2_dev_str.sd, NULL);
 	kfree(e_ctrl);
 
-	return 0;
+	return;
 }
 
 static int cam_eeprom_component_bind(struct device *dev,
@@ -527,7 +533,13 @@ static int cam_eeprom_component_bind(struct device *dev,
 		rc = -ENOMEM;
 		goto free_e_ctrl;
 	}
-
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	cam_eeprom_component_bind_oem(e_ctrl);
+	if (!e_ctrl->io_master_info_ois.cci_client) {
+		rc = -ENOMEM;
+		goto free_e_ctrl;
+	}
+#endif
 	soc_private = kzalloc(sizeof(struct cam_eeprom_soc_private),
 		GFP_KERNEL);
 	if (!soc_private) {
@@ -571,6 +583,9 @@ free_soc:
 	kfree(soc_private);
 free_cci_client:
 	kfree(e_ctrl->io_master_info.cci_client);
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	kfree(e_ctrl->io_master_info_ois.cci_client);
+#endif
 free_e_ctrl:
 	kfree(e_ctrl);
 
@@ -609,6 +624,9 @@ static void cam_eeprom_component_unbind(struct device *dev,
 	cam_unregister_subdev(&(e_ctrl->v4l2_dev_str));
 	kfree(soc_info->soc_private);
 	kfree(e_ctrl->io_master_info.cci_client);
+#ifdef OPLUS_FEATURE_CAMERA_COMMON
+	kfree(e_ctrl->io_master_info_ois.cci_client);
+#endif
 	platform_set_drvdata(pdev, NULL);
 	v4l2_set_subdevdata(&e_ctrl->v4l2_dev_str.sd, NULL);
 	kfree(e_ctrl);
@@ -632,10 +650,10 @@ static int32_t cam_eeprom_platform_driver_probe(
 	return rc;
 }
 
-static int cam_eeprom_platform_driver_remove(struct platform_device *pdev)
+static void cam_eeprom_platform_driver_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_eeprom_component_ops);
-	return 0;
+	return;
 }
 
 static const struct of_device_id cam_eeprom_dt_match[] = {

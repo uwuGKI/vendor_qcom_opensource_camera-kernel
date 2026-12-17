@@ -6,6 +6,7 @@
 
 #include <linux/dma-mapping.h>
 #include <linux/dma-buf.h>
+#include <linux/iosys-map.h>
 #include <linux/of_address.h>
 #include <linux/slab.h>
 
@@ -17,7 +18,9 @@
 #include "camera_main.h"
 
 #if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
-#include <soc/qcom/socinfo.h>
+#include <linux/soc/qcom/socinfo.h>
+#include <linux/soc/qcom/smem.h>
+#include <linux/unaligned.h>
 #endif
 
 #if IS_ENABLED(CONFIG_USE_RPMH_DRV_API)
@@ -443,14 +446,17 @@ int cam_req_mgr_ordered_list_cmp(void *priv,
 
 int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 {
-	struct dma_buf_map mapping;
-	int error_code = dma_buf_vmap(dmabuf, &mapping);
+	struct iosys_map mapping;
+	int error_code = dma_buf_vmap_unlocked(dmabuf, &mapping);
 
+	if (!error_code && mapping.is_iomem) {
+		dma_buf_vunmap_unlocked(dmabuf, &mapping);
+		error_code = -EOPNOTSUPP;
+	}
 	if (error_code) {
 		*vaddr = 0;
 	} else {
-		*vaddr = (mapping.is_iomem) ?
-			(uintptr_t)mapping.vaddr_iomem : (uintptr_t)mapping.vaddr;
+		*vaddr = (uintptr_t)mapping.vaddr;
 		CAM_DBG(CAM_MEM,
 			"dmabuf=%p, *vaddr=%p, is_iomem=%d, vaddr_iomem=%p, vaddr=%p",
 			dmabuf, *vaddr, mapping.is_iomem, mapping.vaddr_iomem, mapping.vaddr);
@@ -461,9 +467,9 @@ int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 
 void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
 {
-	struct dma_buf_map mapping = DMA_BUF_MAP_INIT_VADDR(vaddr);
+	struct iosys_map mapping = IOSYS_MAP_INIT_VADDR(vaddr);
 
-	dma_buf_vunmap(dmabuf, &mapping);
+	dma_buf_vunmap_unlocked(dmabuf, &mapping);
 }
 
 void cam_i3c_driver_remove(struct i3c_device *client)
@@ -494,7 +500,7 @@ int cam_req_mgr_ordered_list_cmp(void *priv,
 int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 {
 	int error_code = 0;
-	void *addr = dma_buf_vmap(dmabuf);
+	void *addr = dma_buf_vmap_unlocked(dmabuf);
 
 	if (!addr) {
 		*vaddr = 0;
@@ -508,7 +514,7 @@ int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 
 void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
 {
-	dma_buf_vunmap(dmabuf, vaddr);
+	dma_buf_vunmap_unlocked(dmabuf, vaddr);
 }
 
 int cam_i3c_driver_remove(struct i3c_device *client)
@@ -538,21 +544,34 @@ long cam_dma_buf_set_name(struct dma_buf *dmabuf, const char *name)
 #if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 int cam_get_subpart_info(uint32_t *part_info, int *num_cam)
 {
-	int rc = 0;
+	/* Camera is part 3 in the SOCINFO v0.14 subset table. */
+	const u32 camera_part = 3;
+	const struct socinfo *info;
+	size_t size;
+	u32 offset, count;
 
-	*num_cam = socinfo_get_part_count(PART_CAMERA);
-	CAM_DBG(CAM_CPAS, "number of cameras: %d", *num_cam);
+	if (!part_info || !num_cam)
+		return -EINVAL;
+	*num_cam = 0;
 
-	/*
-	 * If bit value in part_info is "0" then HW is available.
-	 * If bit value in part_info is "1" then HW is unavailable.
-	 */
-	rc = socinfo_get_subpart_info(PART_CAMERA, part_info, *num_cam);
-	if (rc) {
-		CAM_ERR(CAM_CPAS, "Failed while getting subpart_info, rc = %d.", rc);
-		return rc;
-	}
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);
+	if (IS_ERR(info))
+		return PTR_ERR(info);
 
+	if (size < offsetofend(struct socinfo, nsubset_parts_array_offset) ||
+	    le32_to_cpu(info->fmt) < SOCINFO_VERSION(0, 14))
+		return -EINVAL;
+
+	count = le32_to_cpu(info->num_subset_parts);
+	offset = le32_to_cpu(info->nsubset_parts_array_offset);
+	if (count <= camera_part ||
+	    offset < offsetofend(struct socinfo, nsubset_parts_array_offset) ||
+	    offset > size || (size - offset) / sizeof(u32) <= camera_part)
+		return -EINVAL;
+
+	*part_info = get_unaligned_le32((const u8 *)info + offset +
+				       camera_part * sizeof(u32));
+	*num_cam = 1;
 	return 0;
 }
 #else
