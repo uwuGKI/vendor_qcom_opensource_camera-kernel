@@ -1,78 +1,21 @@
+KBUILD_EXTRA_SYMBOLS += $(wildcard $(obj)/../platform-drivers/*Module.symvers) $(wildcard $(obj)/../mm-drivers/*Module.symvers) $(wildcard $(obj)/../mmrm-driver/*Module.symvers)
+ccflags-y += -I$(abspath $(src)/../mm-drivers/include) -I$(abspath $(src)/../mmrm-driver/include) -I$(abspath $(src)/../mm-drivers/include/uapi) -I$(abspath $(src)/../mmrm-driver/include/uapi)
 # SPDX-License-Identifier: GPL-2.0-only
 
-ifeq ($(CONFIG_QCOM_CAMERA_DEBUG), y)
-$(info "CAMERA_KERNEL_ROOT is: $(CAMERA_KERNEL_ROOT)")
-$(info "KERNEL_ROOT is: $(KERNEL_ROOT)")
-endif
+include $(src)/config/kalama.mk
 
-# Include Architecture configurations
-ifeq ($(CONFIG_ARCH_WAIPIO), y)
-include $(CAMERA_KERNEL_ROOT)/config/waipio.mk
-endif
+UBSAN_SANITIZE := n
 
-ifeq ($(CONFIG_ARCH_LAHAINA), y)
-include $(CAMERA_KERNEL_ROOT)/config/lahaina.mk
-endif
+cam_header_dirs := $(sort $(dir $(shell find $(src)/drivers -name '*.h')))
+ccflags-y += -fstrict-flex-arrays=0 $(addprefix -I,$(cam_header_dirs)) \
+	-I$(src)/include/uapi -I$(src)/include/uapi/camera -I$(src) \
+	-I$(src)/../platform-drivers/include/shared_compat/include \
+	-I$(src)/../platform-drivers/include/kalama_compat \
+	-I$(src)/../platform-drivers/drivers/media/platform/msm/synx \
+	-DCONFIG_MSM_GLOBAL_SYNX_MODULE=1 -DCONFIG_LEDS_QTI_FLASH_MODULE=1 \
+	-DCONFIG_QCOM_RPMH_MODULE=1 -DCONFIG_QCOM_VA_MINIDUMP_MODULE=1 -DCONFIG_INTERCONNECT_QCOM_MODULE=1
 
-ifeq ($(CONFIG_ARCH_KONA), y)
-include $(CAMERA_KERNEL_ROOT)/config/kona.mk
-endif
-
-ifeq ($(CONFIG_ARCH_BENGAL), y)
-include $(CAMERA_KERNEL_ROOT)/config/holi.mk
-endif
-
-ifeq ($(CONFIG_ARCH_HOLI), y)
-include $(CAMERA_KERNEL_ROOT)/config/holi.mk
-endif
-
-ifeq ($(CONFIG_ARCH_LITO), y)
-include $(CAMERA_KERNEL_ROOT)/config/lito.mk
-endif
-
-ifeq ($(CONFIG_ARCH_SHIMA), y)
-include $(CAMERA_KERNEL_ROOT)/config/shima.mk
-endif
-
-ifeq ($(CONFIG_ARCH_DIWALI), y)
-include $(CAMERA_KERNEL_ROOT)/config/diwali.mk
-endif
-
-ifeq ($(CONFIG_ARCH_CAPE), y)
-include $(CAMERA_KERNEL_ROOT)/config/cape.mk
-endif
-
-ifeq ($(CONFIG_ARCH_PARROT), y)
-include $(CAMERA_KERNEL_ROOT)/config/parrot.mk
-endif
-
-# For some targets which have binary compatible gki kernel with another one,
-# we cannot rely on CONFIG_ARCH_* symbol which is defined in Kernel defconfig
-ifeq ($(BOARD_PLATFORM), kalama)
-include $(CAMERA_KERNEL_ROOT)/config/kalama.mk
-endif
-
-ifeq ($(BOARD_PLATFORM), crow)
-include $(CAMERA_KERNEL_ROOT)/config/crow.mk
-endif
-
-# List of all camera-kernel headers
-cam_include_dirs := $(shell dirname `find $(CAMERA_KERNEL_ROOT) -name '*.h'` | uniq)
-
-# Include UAPI headers
-USERINCLUDE +=                              \
-	-I$(CAMERA_KERNEL_ROOT)/include/uapi/
-# Include Kernel headers
-LINUXINCLUDE +=                                 \
-	-I$(KERNEL_ROOT)                            \
-	$(addprefix -I,$(cam_include_dirs))         \
-	-I$(CAMERA_KERNEL_ROOT)/include/uapi/camera \
-	-I$(CAMERA_KERNEL_ROOT)/
-# Optional include directories
-ccflags-$(CONFIG_MSM_GLOBAL_SYNX) += -I$(KERNEL_ROOT)/drivers/media/platform/msm/synx
-
-# After creating lists, add content of 'ccflags-m' variable to 'ccflags-y' one.
-ccflags-y += ${ccflags-m}
+CFLAGS_drivers/cam_utils/cam_compat.o += -include $(src)/../platform-drivers/include/kalama_compat/soc/qcom/rpmh.h
 
 camera-y := \
 	drivers/cam_req_mgr/cam_req_mgr_core.o \
@@ -120,7 +63,7 @@ endif
 
 camera-$(CONFIG_QCOM_CX_IPEAK) += drivers/cam_utils/cam_cx_ipeak.o
 camera-$(CONFIG_QCOM_BUS_SCALING) += drivers/cam_utils/cam_soc_bus.o
-camera-$(CONFIG_INTERCONNECT_QCOM) += drivers/cam_utils/cam_soc_icc.o
+camera-y += drivers/cam_utils/cam_soc_icc.o
 
 camera-$(CONFIG_SPECTRA_ISP) += \
 	drivers/cam_isp/isp_hw_mgr/hw_utils/cam_tasklet_util.o \
@@ -241,7 +184,31 @@ camera-$(CONFIG_SPECTRA_SENSOR) += \
 	drivers/cam_sensor_module/cam_sensor_io/cam_sensor_qup_i3c.o \
 	drivers/cam_sensor_module/cam_sensor_io/cam_sensor_spi.o \
 	drivers/cam_sensor_module/cam_sensor_utils/cam_sensor_util.o \
-	drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.o \
+	drivers/cam_sensor_module/cam_res_mgr/cam_res_mgr.o
+
+camera-$(CONFIG_SPECTRA_OPLUS) += \
+	drivers/oplus/cam_sensor_module/cam_sensor/oplus_cam_sensor_core.o \
+	drivers/oplus/cam_sensor_module/cam_eeprom/oplus_cam_eeprom_dev.o \
+	drivers/oplus/cam_sensor_module/cam_eeprom/oplus_cam_eeprom_soc.o \
+	drivers/oplus/cam_sensor_module/cam_eeprom/oplus_cam_eeprom_core.o \
+	drivers/oplus/cam_sensor_module/cam_flash/oplus_cam_flash_dev.o \
+	drivers/oplus/cam_sensor_module/cam_ois/oplus_cam_ois_soc.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/fw_download_interface.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/LC898124/DownloadCmd.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/LC898129/PhoneUpdate.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/LC898128/PhoneUpdate128.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/BU24721/bu24721_fw.o \
+	drivers/oplus/cam_sensor_module/cam_ois/onsemi_fw/SEM1217S/sem1217_fw.o \
+	drivers/oplus/cam_sensor_module/cam_actuator/oplus_cam_actuator_core.o \
+	drivers/oplus/cam_sensor_module/cam_actuator/oplus_cam_actuator_dev.o \
+	drivers/oplus/cam_sensor_module/cam_tof8801/tof8801_pdrv.o \
+	drivers/oplus/cam_sensor_module/cam_tof8801/tof8801_driver.o \
+	drivers/oplus/cam_sensor_module/cam_tof8801/tof8801_bootloader.o \
+	drivers/oplus/cam_sensor_module/cam_tof8801/tof_hex_interpreter.o \
+	drivers/oplus/cam_sensor_module/cam_tof8801/tof8801_app0.o \
+	drivers/oplus/cam_sensor_module/cam_sensor_utils/oplus_cam_sensor_util.o
+
+camera-y += \
 	drivers/cam_sensor_module/cam_flash/cam_flash_dev.o \
 	drivers/cam_sensor_module/cam_flash/cam_flash_core.o \
 	drivers/cam_sensor_module/cam_flash/cam_flash_soc.o

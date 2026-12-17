@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0
+load("//build/kernel/kleaf:kernel.bzl", "kernel_module")
+
+package(default_visibility = ["//visibility:public"])
+
+kernel_module(
+    name = "camera_modules",
+    kernel_build = "//device/oneplus/aston:aston_kernel",
+    makefile = ["Makefile"],
+    srcs = glob(["**/*.c", "**/*.h"]) + [
+        "Kbuild",
+        "Makefile",
+        "config/kalama.mk",
+        "//vendor/qcom/opensource/platform-drivers:synx_headers",
+        "//vendor/qcom/opensource/platform-drivers:kalama_compat_sources",
+        "//vendor/qcom/opensource/platform-drivers:shared_compat_sources",
+        "//vendor/qcom/opensource/mm-drivers:mm_drivers_headers",
+        "//vendor/qcom/opensource/mmrm-driver:mmrm_headers",
+    ],
+    deps = [
+        "//vendor/qcom/opensource/platform-drivers:platform_modules",
+        "//vendor/qcom/opensource/mm-drivers:mm_drivers_modules",
+        "//vendor/qcom/opensource/mmrm-driver:mmrm_modules",
+        "//vendor/qcom/opensource/platform-drivers:qcom_rpmh",
+        "//vendor/qcom/opensource/platform-drivers:clk-qcom",
+    ],
+    outs = ["camera.ko"],
+)
